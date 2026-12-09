@@ -187,15 +187,3 @@ The project includes automated validation with GitHub Actions and a release pipe
 - Release workflow: [.github/workflows/release.yml](.github/workflows/release.yml)
 - Install and packaging support: [CMakeLists.txt](CMakeLists.txt)
 
-## Contributing
-
-Please review [CONTRIBUTING.md](CONTRIBUTING.md) for local development and pull request expectations.
-
-## Security
-
-For vulnerability reports, see [SECURITY.md](SECURITY.md).
-
-## License
-
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
-
