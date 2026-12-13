@@ -7,31 +7,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
     g++ \
-    gdb \
-    libpcap-dev \
-    git \
-    python3 \
-    && apt-get upgrade -y \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY . .
 
-RUN mkdir -p build && cd build && \
-    cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON .. && \
-    make -j$(nproc)
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=ON && \
+    cmake --build build --parallel $(nproc)
 
 # Run Tests during image build
-RUN cd build && ./tests/netguard_tests
+RUN ctest --test-dir build --output-on-failure
 
 # Runtime Stage
 FROM debian:bookworm-slim AS runner
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpcap0.8 \
+    libstdc++6 \
     ca-certificates \
-    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

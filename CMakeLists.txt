@@ -8,30 +8,34 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Compiler Flags & Optimization
+# Compiler Warnings & Optimization (only optimize Release builds)
 if(MSVC)
     add_compile_options(/W4 /permissive-)
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic -O3)
+    add_compile_options(-Wall -Wextra -Wpedantic $<$<CONFIG:Release>:-O3>)
 endif()
 
-# Sanitizer Options for Debugging
+# Sanitizer Options for Debugging and Concurrency Verification
 option(SANITIZE_ADDRESS "Enable AddressSanitizer" OFF)
 option(SANITIZE_THREAD "Enable ThreadSanitizer" OFF)
 option(SANITIZE_UNDEFINED "Enable UndefinedBehaviorSanitizer" OFF)
 
+if(SANITIZE_ADDRESS AND SANITIZE_THREAD)
+    message(FATAL_ERROR "SANITIZE_ADDRESS and SANITIZE_THREAD cannot be enabled simultaneously.")
+endif()
+
 if(SANITIZE_ADDRESS)
-    add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+    add_compile_options(-fsanitize=address -fno-omit-frame-pointer -g)
     add_link_options(-fsanitize=address)
 endif()
 
 if(SANITIZE_THREAD)
-    add_compile_options(-fsanitize=thread)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
     add_link_options(-fsanitize=thread)
 endif()
 
 if(SANITIZE_UNDEFINED)
-    add_compile_options(-fsanitize=undefined)
+    add_compile_options(-fsanitize=undefined -fno-omit-frame-pointer -g)
     add_link_options(-fsanitize=undefined)
 endif()
 
@@ -79,6 +83,7 @@ option(BUILD_TESTS "Build GoogleTest Unit and Integration Tests" ON)
 option(BUILD_BENCHMARKS "Build Performance Benchmarks" ON)
 
 if(BUILD_TESTS)
+    enable_testing()
     add_subdirectory(tests)
 endif()
 

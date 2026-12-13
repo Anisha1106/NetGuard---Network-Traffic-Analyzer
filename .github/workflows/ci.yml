@@ -12,6 +12,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format-check:
+    name: Code Formatting (clang-format)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+
+      - name: Validate formatting
+        run: |
+          find include src tests benchmarks samples -type f \( -name '*.hpp' -o -name '*.cpp' \) \
+            -exec clang-format --dry-run --Werror {} +
+
   build-and-test:
     name: Build & Test (${{ matrix.compiler }} / ${{ matrix.build_type }})
     runs-on: ubuntu-latest
@@ -26,27 +43,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            /var/cache/apt
-          key: ${{ runner.os }}-${{ matrix.compiler }}-${{ matrix.build_type }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt', 'benchmarks/CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.compiler }}-
-
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             cmake \
-            libpcap-dev
+            clang
 
       - name: Configure CMake
         run: |
-          rm -rf build
           cmake -S . -B build \
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
@@ -57,30 +63,80 @@ jobs:
         run: |
           cmake --build build --parallel $(nproc)
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         run: |
-          ./build/tests/netguard_tests
+          ctest --test-dir build --output-on-failure
 
       - name: Run benchmarks
+        if: matrix.build_type == 'Release'
         run: |
           ./build/benchmarks/netguard_benchmarks
 
       - name: Run sample PCAP pipeline smoke test
         run: |
-          cd build
-          ./netguard_sample_gen sample_ci.pcap
-          ./netguard_cli --pcap sample_ci.pcap --json report.json --csv alerts.csv
+          ./build/netguard_sample_gen build/sample_ci.pcap
+          ./build/netguard_cli --pcap build/sample_ci.pcap --rules config/netguard_rules.json --json build/report.json --csv build/alerts.csv --threads 4
 
-      - name: Upload build artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: netguard-build-${{ matrix.compiler }}-${{ matrix.build_type }}
-          path: |
-            build/
-            report.json
-            alerts.csv
-          if-no-files-found: warn
+  sanitizers:
+    name: Sanitizers (${{ matrix.name }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan + UBSan
+            flags: -DSANITIZE_ADDRESS=ON -DSANITIZE_UNDEFINED=ON
+          - name: TSan
+            flags: -DSANITIZE_THREAD=ON
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake clang
+
+      - name: Configure CMake with ${{ matrix.name }}
+        run: |
+          cmake -S . -B build-san \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DBUILD_TESTS=ON \
+            -DBUILD_BENCHMARKS=OFF \
+            ${{ matrix.flags }}
+
+      - name: Build project
+        run: |
+          cmake --build build-san --parallel $(nproc)
+
+      - name: Run tests under ${{ matrix.name }}
+        run: |
+          ctest --test-dir build-san --output-on-failure
+
+  clang-tidy:
+    name: Static Analysis (clang-tidy, non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang-tidy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake clang clang-tidy
+
+      - name: Configure compile_commands.json
+        run: |
+          cmake -S . -B build-tidy -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=OFF -DBUILD_BENCHMARKS=OFF
+
+      - name: Run clang-tidy
+        run: |
+          clang-tidy -p build-tidy $(find src -name '*.cpp')
 
   docker-build:
     name: Docker image validation

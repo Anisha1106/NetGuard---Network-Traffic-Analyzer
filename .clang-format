@@ -16,8 +16,8 @@ ColumnLimit: 100
 IndentWidth: 4
 TabWidth: 4
 UseTab: Never
-SortIncludes: true
-NamespaceIndentation: All
+SortIncludes: Never
+NamespaceIndentation: None
 PointerAlignment: Left
 ReflowComments: true
 
