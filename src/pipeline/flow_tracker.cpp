@@ -8,24 +8,32 @@ void FlowTracker::update_flow(const ParsedPacket& pkt) {
         return;
     }
 
-    FlowKey key{pkt.src_ip, pkt.dst_ip, pkt.src_port, pkt.dst_port, pkt.protocol};
+    bool is_forward = true;
+    FlowKey key = FlowKey::from_packet(pkt, &is_forward);
+    Shard& shard = shards_[shard_index(key)];
 
-    std::unique_lock lock(mutex_);
-    auto [it, inserted] = flows_.try_emplace(key, FlowMetrics{key, 0, 0, pkt.timestamp_us, pkt.timestamp_us, 0, 0, 0});
-    it->second.update(pkt);
+    std::unique_lock lock(shard.mutex);
+    auto [it, inserted] = shard.flows.try_emplace(key, FlowMetrics{key});
+    (void)inserted;
+    it->second.update(pkt, is_forward);
 }
 
 size_t FlowTracker::active_flow_count() const {
-    std::shared_lock lock(mutex_);
-    return flows_.size();
+    size_t total = 0;
+    for (const auto& shard : shards_) {
+        std::shared_lock lock(shard.mutex);
+        total += shard.flows.size();
+    }
+    return total;
 }
 
 std::vector<FlowMetrics> FlowTracker::get_active_flows() const {
-    std::shared_lock lock(mutex_);
     std::vector<FlowMetrics> result;
-    result.reserve(flows_.size());
-    for (const auto& [key, metrics] : flows_) {
-        result.push_back(metrics);
+    for (const auto& shard : shards_) {
+        std::shared_lock lock(shard.mutex);
+        for (const auto& [key, metrics] : shard.flows) {
+            result.push_back(metrics);
+        }
     }
     return result;
 }
@@ -42,23 +50,27 @@ std::vector<FlowMetrics> FlowTracker::get_top_talkers(size_t top_n) const {
 }
 
 size_t FlowTracker::cleanup_idle_flows(uint64_t current_time_us, uint64_t idle_timeout_us) {
-    std::unique_lock lock(mutex_);
     size_t removed = 0;
-    for (auto it = flows_.begin(); it != flows_.end(); ) {
-        if (current_time_us > it->second.last_seen_us &&
-            (current_time_us - it->second.last_seen_us) > idle_timeout_us) {
-            it = flows_.erase(it);
-            removed++;
-        } else {
-            ++it;
+    for (auto& shard : shards_) {
+        std::unique_lock lock(shard.mutex);
+        for (auto it = shard.flows.begin(); it != shard.flows.end();) {
+            if (current_time_us > it->second.last_seen_us &&
+                (current_time_us - it->second.last_seen_us) > idle_timeout_us) {
+                it = shard.flows.erase(it);
+                removed++;
+            } else {
+                ++it;
+            }
         }
     }
     return removed;
 }
 
 void FlowTracker::reset() {
-    std::unique_lock lock(mutex_);
-    flows_.clear();
+    for (auto& shard : shards_) {
+        std::unique_lock lock(shard.mutex);
+        shard.flows.clear();
+    }
 }
 
 } // namespace netguard

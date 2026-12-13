@@ -13,8 +13,8 @@ static inline uint16_t bswap_16(uint16_t x) {
     return (x >> 8) | (x << 8);
 }
 static inline uint32_t bswap_32(uint32_t x) {
-    return ((x >> 24) & 0xff) | ((x >> 8) & 0xff00) |
-           ((x << 8) & 0xff0000) | ((x << 24) & 0xff000000);
+    return ((x >> 24) & 0xff) | ((x >> 8) & 0xff00) | ((x << 8) & 0xff0000) |
+           ((x << 24) & 0xff000000);
 }
 #endif
 
@@ -35,13 +35,19 @@ uint16_t PCAPReader::swap16(uint16_t val) const {
 }
 
 bool PCAPReader::open() {
+    close();
+    global_header_ = {};
+    is_byteswapped_ = false;
+    is_nanosecond_ = false;
+    packet_counter_ = 0;
+
     file_.open(filepath_, std::ios::binary);
     if (!file_.is_open()) {
         return false;
     }
 
     file_.read(reinterpret_cast<char*>(&global_header_), sizeof(RawPCAPHeader));
-    if (file_.gcount() < static_cast<std::streamsize>(sizeof(RawPCAPHeader))) {
+    if (file_.gcount() != static_cast<std::streamsize>(sizeof(RawPCAPHeader))) {
         close();
         return false;
     }
@@ -63,6 +69,8 @@ bool PCAPReader::open() {
         return false; // Unknown PCAP magic number
     }
 
+    global_header_.version_major = swap16(global_header_.version_major);
+    global_header_.version_minor = swap16(global_header_.version_minor);
     global_header_.snaplen = swap32(global_header_.snaplen);
     global_header_.network = swap32(global_header_.network);
 
@@ -73,6 +81,7 @@ void PCAPReader::close() {
     if (file_.is_open()) {
         file_.close();
     }
+    file_.clear();
 }
 
 bool PCAPReader::is_open() const {
@@ -86,7 +95,7 @@ bool PCAPReader::read_next_packet(RawPacket& packet) {
 
     RawPCAPRecordHeader pkt_hdr{};
     file_.read(reinterpret_cast<char*>(&pkt_hdr), sizeof(RawPCAPRecordHeader));
-    if (file_.gcount() < static_cast<std::streamsize>(sizeof(RawPCAPRecordHeader))) {
+    if (file_.gcount() != static_cast<std::streamsize>(sizeof(RawPCAPRecordHeader))) {
         return false;
     }
 
@@ -99,16 +108,21 @@ bool PCAPReader::read_next_packet(RawPacket& packet) {
         return false; // Corrupted packet header length safeguard
     }
 
+    packet.payload.resize(caplen);
+    if (caplen > 0) {
+        file_.read(reinterpret_cast<char*>(packet.payload.data()), caplen);
+        if (file_.gcount() != static_cast<std::streamsize>(caplen)) {
+            packet.payload.clear();
+            return false;
+        }
+    }
+
     packet.packet_id = ++packet_counter_;
-    packet.timestamp_us = static_cast<uint64_t>(sec) * 1000000ULL + (is_nanosecond_ ? (usec / 1000ULL) : usec);
+    packet.timestamp_us =
+        static_cast<uint64_t>(sec) * 1000000ULL + (is_nanosecond_ ? (usec / 1000ULL) : usec);
     packet.captured_len = caplen;
     packet.original_len = origlen;
-
-    packet.payload.resize(caplen);
-    file_.read(reinterpret_cast<char*>(packet.payload.data()), caplen);
-    if (file_.gcount() < static_cast<std::streamsize>(caplen)) {
-        return false;
-    }
+    packet.link_type = global_header_.network;
 
     return true;
 }

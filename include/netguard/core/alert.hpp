@@ -1,19 +1,30 @@
 #pragma once
 
 #include "netguard/core/types.hpp"
-#include <string>
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <string_view>
 
 namespace netguard {
 
-enum class AlertSeverity {
-    INFO,
-    LOW,
-    MEDIUM,
-    HIGH,
-    CRITICAL
+/**
+ * Thread-safe monotonic alert ID generator shared across detectors.
+ */
+class AlertIdGenerator {
+public:
+    uint64_t next_id() noexcept { return counter_.fetch_add(1, std::memory_order_relaxed) + 1; }
+
+    void reset() noexcept { counter_.store(0, std::memory_order_relaxed); }
+
+    static std::shared_ptr<AlertIdGenerator> default_instance();
+
+private:
+    std::atomic<uint64_t> counter_{0};
 };
+
+enum class AlertSeverity { INFO, LOW, MEDIUM, HIGH, CRITICAL };
 
 std::string_view severity_to_string(AlertSeverity sev);
 

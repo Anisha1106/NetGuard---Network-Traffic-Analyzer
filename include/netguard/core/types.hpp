@@ -13,27 +13,30 @@ using Microseconds = std::chrono::microseconds;
 
 enum class Protocol : uint8_t {
     UNKNOWN = 0,
-    HOPOPT  = 0,
-    ICMP    = 1,
-    IGMP    = 2,
-    TCP     = 6,
-    UDP     = 17,
+    HOPOPT = 0,
+    ICMP = 1,
+    IGMP = 2,
+    TCP = 6,
+    UDP = 17,
     IPv6_Route = 43,
-    IPv6_Frag  = 44,
-    GRE     = 47,
-    ESP     = 50,
-    AH      = 51,
-    ICMPv6  = 58,
-    RAW     = 255
+    IPv6_Frag = 44,
+    GRE = 47,
+    ESP = 50,
+    AH = 51,
+    ICMPv6 = 58,
+    IPv6_NoNxt = 59,
+    IPv6_Opts = 60,
+    RAW = 255
 };
 
 std::string_view protocol_to_string(Protocol proto);
 
 enum class EtherType : uint16_t {
     IPv4 = 0x0800,
-    ARP  = 0x0806,
+    ARP = 0x0806,
     VLAN = 0x8100,
     IPv6 = 0x86DD,
+    VLAN_QINQ = 0x88A8,
     UNKNOWN = 0x0000
 };
 
@@ -50,8 +53,8 @@ struct TCPFlags {
     bool cwr{false};
 
     uint8_t to_byte() const {
-        return (cwr << 7) | (ece << 6) | (urg << 5) | (ack << 4) |
-               (psh << 3) | (rst << 2) | (syn << 1) | (fin << 0);
+        return (cwr << 7) | (ece << 6) | (urg << 5) | (ack << 4) | (psh << 3) | (rst << 2) |
+               (syn << 1) | (fin << 0);
     }
 
     static TCPFlags from_byte(uint8_t val) {

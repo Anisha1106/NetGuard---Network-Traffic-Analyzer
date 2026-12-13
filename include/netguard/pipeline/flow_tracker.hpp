@@ -2,14 +2,26 @@
 
 #include "netguard/core/flow.hpp"
 #include "netguard/core/packet.hpp"
-#include <unordered_map>
+#include <array>
 #include <shared_mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace netguard {
 
+/**
+ * Thread-safe flow table partitioned into fixed hash-based shards.
+ *
+ * Lock ordering:
+ * - update_flow() acquires exactly one shard mutex at a time.
+ * - Cross-shard operations (active_flow_count, get_active_flows,
+ *   cleanup_idle_flows, reset) iterate shards 0..kNumShards-1, locking at most
+ *   one shard at a time, eliminating cross-shard deadlock risk.
+ */
 class FlowTracker {
 public:
+    static constexpr size_t kNumShards = 64;
+
     FlowTracker() = default;
 
     void update_flow(const ParsedPacket& pkt);
@@ -22,8 +34,16 @@ public:
     void reset();
 
 private:
-    std::unordered_map<FlowKey, FlowMetrics, FlowKeyHash> flows_;
-    mutable std::shared_mutex mutex_;
+    struct alignas(64) Shard {
+        std::unordered_map<FlowKey, FlowMetrics, FlowKeyHash> flows;
+        mutable std::shared_mutex mutex;
+    };
+
+    static size_t shard_index(const FlowKey& key) noexcept {
+        return FlowKeyHash{}(key) & (kNumShards - 1);
+    }
+
+    std::array<Shard, kNumShards> shards_;
 };
 
 } // namespace netguard
