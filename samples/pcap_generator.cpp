@@ -39,15 +39,25 @@ private:
 
 std::vector<uint8_t> create_ip_tcp_packet(const std::string& src_ip_str, uint16_t src_port,
                                           const std::string& dst_ip_str, uint16_t dst_port,
-                                          uint8_t tcp_flags_byte, const std::string& payload_data = "") {
-    std::vector<uint8_t> pkt(sizeof(RawEthernetHeader) + sizeof(RawIPv4Header) + sizeof(RawTCPHeader) + payload_data.size());
+                                          uint8_t tcp_flags_byte,
+                                          const std::string& payload_data = "") {
+    std::vector<uint8_t> pkt(sizeof(RawEthernetHeader) + sizeof(RawIPv4Header) +
+                             sizeof(RawTCPHeader) + payload_data.size());
 
     // Ethernet Header
     auto* eth = reinterpret_cast<RawEthernetHeader*>(pkt.data());
-    eth->src_mac[0] = 0x00; eth->src_mac[1] = 0x11; eth->src_mac[2] = 0x22;
-    eth->src_mac[3] = 0x33; eth->src_mac[4] = 0x44; eth->src_mac[5] = 0x55;
-    eth->dst_mac[0] = 0x66; eth->dst_mac[1] = 0x77; eth->dst_mac[2] = 0x88;
-    eth->dst_mac[3] = 0x99; eth->dst_mac[4] = 0xAA; eth->dst_mac[5] = 0xBB;
+    eth->src_mac[0] = 0x00;
+    eth->src_mac[1] = 0x11;
+    eth->src_mac[2] = 0x22;
+    eth->src_mac[3] = 0x33;
+    eth->src_mac[4] = 0x44;
+    eth->src_mac[5] = 0x55;
+    eth->dst_mac[0] = 0x66;
+    eth->dst_mac[1] = 0x77;
+    eth->dst_mac[2] = 0x88;
+    eth->dst_mac[3] = 0x99;
+    eth->dst_mac[4] = 0xAA;
+    eth->dst_mac[5] = 0xBB;
     eth->ethertype = htons(static_cast<uint16_t>(EtherType::IPv4));
 
     // IPv4 Header
@@ -65,7 +75,8 @@ std::vector<uint8_t> create_ip_tcp_packet(const std::string& src_ip_str, uint16_
     inet_pton(AF_INET, dst_ip_str.c_str(), &ip->dst_ip);
 
     // TCP Header
-    auto* tcp = reinterpret_cast<RawTCPHeader*>(pkt.data() + sizeof(RawEthernetHeader) + sizeof(RawIPv4Header));
+    auto* tcp = reinterpret_cast<RawTCPHeader*>(pkt.data() + sizeof(RawEthernetHeader) +
+                                                sizeof(RawIPv4Header));
     tcp->src_port = htons(src_port);
     tcp->dst_port = htons(dst_port);
     tcp->seq_num = htonl(1000);
@@ -77,7 +88,8 @@ std::vector<uint8_t> create_ip_tcp_packet(const std::string& src_ip_str, uint16_
     tcp->urgent_pointer = 0;
 
     if (!payload_data.empty()) {
-        std::memcpy(pkt.data() + sizeof(RawEthernetHeader) + sizeof(RawIPv4Header) + sizeof(RawTCPHeader),
+        std::memcpy(pkt.data() + sizeof(RawEthernetHeader) + sizeof(RawIPv4Header) +
+                        sizeof(RawTCPHeader),
                     payload_data.data(), payload_data.size());
     }
 
@@ -99,14 +111,16 @@ int main(int argc, char** argv) {
     // 1. Normal HTTP traffic
     std::cout << "  - Adding normal HTTP traffic...\n";
     for (int i = 0; i < 10; ++i) {
-        auto pkt = create_ip_tcp_packet("192.168.1.10", 50000 + i, "93.184.216.34", 80, 0x02, "GET /index.html HTTP/1.1\r\n\r\n");
+        auto pkt = create_ip_tcp_packet("192.168.1.10", 50000 + i, "93.184.216.34", 80, 0x02,
+                                        "GET /index.html HTTP/1.1\r\n\r\n");
         writer.write_packet(pkt, ts_sec, ts_usec += 10000);
     }
 
     // 2. Port Scan Attack from 192.168.1.50 scanning 25 ports
     std::cout << "  - Adding SYN Port Scan attack from 192.168.1.50...\n";
     for (uint16_t port = 20; port <= 45; ++port) {
-        auto pkt = create_ip_tcp_packet("192.168.1.50", 40000 + port, "192.168.1.1", port, 0x02); // SYN flag
+        auto pkt = create_ip_tcp_packet("192.168.1.50", 40000 + port, "192.168.1.1", port,
+                                        0x02); // SYN flag
         writer.write_packet(pkt, ts_sec, ts_usec += 5000);
     }
 
@@ -120,7 +134,8 @@ int main(int argc, char** argv) {
     // 4. TCP Xmas Scan from 192.168.1.77
     std::cout << "  - Adding TCP Xmas Scan from 192.168.1.77...\n";
     {
-        auto pkt = create_ip_tcp_packet("192.168.1.77", 44444, "192.168.1.1", 80, 0x29); // FIN+PSH+URG
+        auto pkt =
+            create_ip_tcp_packet("192.168.1.77", 44444, "192.168.1.1", 80, 0x29); // FIN+PSH+URG
         writer.write_packet(pkt, ts_sec, ts_usec += 10000);
     }
 
@@ -134,10 +149,12 @@ int main(int argc, char** argv) {
     // 6. Suspicious Port connection to 31337 and 4444
     std::cout << "  - Adding traffic to suspicious backdoor ports (31337, 4444)...\n";
     {
-        auto pkt1 = create_ip_tcp_packet("192.168.1.99", 51234, "192.168.1.1", 31337, 0x18, "Backdoor Payload");
+        auto pkt1 = create_ip_tcp_packet("192.168.1.99", 51234, "192.168.1.1", 31337, 0x18,
+                                         "Backdoor Payload");
         writer.write_packet(pkt1, ts_sec, ts_usec += 10000);
 
-        auto pkt2 = create_ip_tcp_packet("192.168.1.99", 51235, "192.168.1.1", 4444, 0x18, "Shell Code");
+        auto pkt2 =
+            create_ip_tcp_packet("192.168.1.99", 51235, "192.168.1.1", 4444, 0x18, "Shell Code");
         writer.write_packet(pkt2, ts_sec, ts_usec += 10000);
     }
 

@@ -25,14 +25,22 @@ void Logger::log(LogLevel level, const std::string& message) {
 
     std::string lvl_str;
     switch (level) {
-        case LogLevel::DEBUG:   lvl_str = "[DEBUG]"; break;
-        case LogLevel::INFO:    lvl_str = "[INFO] "; break;
-        case LogLevel::WARNING: lvl_str = "[WARN] "; break;
-        case LogLevel::ERROR:   lvl_str = "[ERROR]"; break;
+    case LogLevel::DEBUG:
+        lvl_str = "[DEBUG]";
+        break;
+    case LogLevel::INFO:
+        lvl_str = "[INFO] ";
+        break;
+    case LogLevel::WARNING:
+        lvl_str = "[WARN] ";
+        break;
+    case LogLevel::ERROR:
+        lvl_str = "[ERROR]";
+        break;
     }
 
-    std::cout << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S")
-              << " " << lvl_str << " " << message << std::endl;
+    std::cout << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S") << " " << lvl_str
+              << " " << message << std::endl;
 }
 
 } // namespace netguard

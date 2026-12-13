@@ -7,5 +7,8 @@
   "traffic_spike_window_us": 1000000,
   "enable_connection_spike_detection": true,
   "connection_spike_syn_per_sec": 20,
-  "enable_anomaly_detection": true
+  "connection_spike_window_us": 1000000,
+  "enable_anomaly_detection": true,
+  "cleanup_interval_us": 10000000,
+  "flow_idle_timeout_us": 60000000
 }

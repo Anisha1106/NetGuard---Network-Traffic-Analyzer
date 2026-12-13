@@ -6,12 +6,7 @@
 
 namespace netguard {
 
-enum class LogLevel {
-    DEBUG,
-    INFO,
-    WARNING,
-    ERROR
-};
+enum class LogLevel { DEBUG, INFO, WARNING, ERROR };
 
 class Logger {
 public:

@@ -10,12 +10,10 @@ namespace netguard {
 
 class JSONReporter {
 public:
-    static std::string generate_report(const PipelineStats& stats,
-                                       const std::vector<Alert>& alerts,
+    static std::string generate_report(const PipelineStats& stats, const std::vector<Alert>& alerts,
                                        const std::vector<FlowMetrics>& flows);
 
-    static bool write_to_file(const std::string& filepath,
-                              const PipelineStats& stats,
+    static bool write_to_file(const std::string& filepath, const PipelineStats& stats,
                               const std::vector<Alert>& alerts,
                               const std::vector<FlowMetrics>& flows);
 };

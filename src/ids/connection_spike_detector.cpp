@@ -4,39 +4,44 @@
 
 namespace netguard {
 
-ConnectionSpikeDetector::ConnectionSpikeDetector(const RuleConfig& config) : config_(config) {}
+ConnectionSpikeDetector::ConnectionSpikeDetector(const RuleConfig& config,
+                                                 std::shared_ptr<AlertIdGenerator> id_gen)
+    : config_(config), id_gen_(id_gen ? std::move(id_gen) : AlertIdGenerator::default_instance()),
+      id_gen_ptr_(id_gen_.get()) {}
 
 void ConnectionSpikeDetector::inspect(const ParsedPacket& pkt, std::vector<Alert>& alerts) {
     if (!config_.enable_connection_spike_detection || !pkt.is_valid || pkt.src_ip.empty()) {
         return;
     }
 
-    if (pkt.protocol != Protocol::TCP || !pkt.tcp_flags.syn) {
+    if (pkt.protocol != Protocol::TCP || !pkt.tcp_flags.is_syn_only()) {
         return;
     }
 
-    std::unique_lock lock(mutex_);
-    auto& state = syn_states_[pkt.src_ip];
+    Shard& shard = shards_[shard_index(pkt.src_ip)];
+    std::unique_lock lock(shard.mutex);
+    auto& state = shard.syn_states[pkt.src_ip];
 
-    uint64_t window_start = (pkt.timestamp_us > config_.connection_spike_window_us)
-                            ? (pkt.timestamp_us - config_.connection_spike_window_us) : 0;
+    uint64_t ref_time = std::max(state.max_timestamp_us, pkt.timestamp_us);
+    state.max_timestamp_us = ref_time;
+    uint64_t window_start = compute_window_start(ref_time, config_.connection_spike_window_us);
 
-    state.syns.erase(
-        std::remove_if(state.syns.begin(), state.syns.end(), [window_start](const SynTimestamp& st) {
-            return st.timestamp_us < window_start;
-        }),
-        state.syns.end()
-    );
+    expire_before(state.syns, window_start, [](const SynTimestamp&) {});
 
-    state.syns.push_back({pkt.timestamp_us});
+    if (pkt.timestamp_us < window_start) {
+        return;
+    }
+
+    insert_sorted_by_timestamp(state.syns, SynTimestamp{pkt.timestamp_us});
 
     if (state.syns.size() >= config_.connection_spike_syn_per_sec) {
-        if (!state.alert_fired || (pkt.timestamp_us - state.last_alert_time_us) > config_.connection_spike_window_us) {
+        if (should_fire_alert(pkt.timestamp_us, state.alert_fired, state.last_alert_time_us,
+                              config_.connection_spike_window_us)) {
             state.alert_fired = true;
             state.last_alert_time_us = pkt.timestamp_us;
 
             Alert alert;
-            alert.alert_id = ++alert_counter_;
+            alert.alert_id = id_gen_ptr_.load(std::memory_order_acquire)->next_id();
             alert.timestamp_us = pkt.timestamp_us;
             alert.severity = AlertSeverity::HIGH;
             alert.type = AlertType::BRUTE_FORCE_ATTEMPT;
@@ -48,7 +53,8 @@ void ConnectionSpikeDetector::inspect(const ParsedPacket& pkt, std::vector<Alert
 
             std::ostringstream ss;
             ss << "Source IP " << pkt.src_ip << " initiated " << state.syns.size()
-               << " TCP SYN packets in 1 second window (Threshold: " << config_.connection_spike_syn_per_sec << ").";
+               << " TCP SYN packets in " << (config_.connection_spike_window_us / 1000000.0)
+               << " second window (Threshold: " << config_.connection_spike_syn_per_sec << ").";
             alert.description = ss.str();
             alert.metric_value = static_cast<double>(state.syns.size());
             alert.threshold_value = static_cast<double>(config_.connection_spike_syn_per_sec);
@@ -60,28 +66,47 @@ void ConnectionSpikeDetector::inspect(const ParsedPacket& pkt, std::vector<Alert
 
 void ConnectionSpikeDetector::periodic_check(uint64_t current_time_us, std::vector<Alert>& alerts) {
     (void)alerts;
-    std::unique_lock lock(mutex_);
-    for (auto it = syn_states_.begin(); it != syn_states_.end(); ) {
-        uint64_t window_start = (current_time_us > config_.connection_spike_window_us)
-                                ? (current_time_us - config_.connection_spike_window_us) : 0;
-        auto& syns = it->second.syns;
-        syns.erase(
-            std::remove_if(syns.begin(), syns.end(), [window_start](const SynTimestamp& st) {
-                return st.timestamp_us < window_start;
-            }),
-            syns.end()
-        );
-        if (syns.empty()) {
-            it = syn_states_.erase(it);
-        } else {
-            ++it;
+    uint64_t window_start =
+        compute_window_start(current_time_us, config_.connection_spike_window_us);
+    for (auto& shard : shards_) {
+        std::unique_lock lock(shard.mutex);
+        for (auto it = shard.syn_states.begin(); it != shard.syn_states.end();) {
+            auto& state = it->second;
+            expire_before(state.syns, window_start, [](const SynTimestamp&) {});
+            bool cooldown_expired =
+                !state.alert_fired ||
+                (current_time_us > state.last_alert_time_us &&
+                 (current_time_us - state.last_alert_time_us) > config_.connection_spike_window_us);
+            if (state.syns.empty() && cooldown_expired) {
+                it = shard.syn_states.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
 }
 
 void ConnectionSpikeDetector::reset() {
-    std::unique_lock lock(mutex_);
-    syn_states_.clear();
+    for (auto& shard : shards_) {
+        std::unique_lock lock(shard.mutex);
+        shard.syn_states.clear();
+    }
+}
+
+void ConnectionSpikeDetector::set_alert_id_generator(std::shared_ptr<AlertIdGenerator> generator) {
+    if (!generator)
+        return;
+    id_gen_ = std::move(generator);
+    id_gen_ptr_.store(id_gen_.get(), std::memory_order_release);
+}
+
+size_t ConnectionSpikeDetector::tracked_source_count() const {
+    size_t total = 0;
+    for (const auto& shard : shards_) {
+        std::shared_lock lock(shard.mutex);
+        total += shard.syn_states.size();
+    }
+    return total;
 }
 
 } // namespace netguard
